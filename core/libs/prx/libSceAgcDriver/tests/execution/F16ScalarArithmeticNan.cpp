@@ -9,6 +9,7 @@
 #include <iostream>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -79,7 +80,7 @@ std::string Hex(std::uint32_t value) {
     return text;
 }
 
-void Run(AgcDriver::VulkanDevice& device, bool ieee) {
+void Run(AgcDriver::VulkanDevice& device, const ShaderRecompiler::SpirvTarget& target, bool ieee) {
     for (std::uint32_t tid = 0; tid < Threads; ++tid) {
         Input[tid * Inputs] = Operands[tid][0];
         Input[tid * Inputs + 1u] = Operands[tid][1];
@@ -97,7 +98,7 @@ void Run(AgcDriver::VulkanDevice& device, bool ieee) {
     ShaderRecompiler::RecompileRequest request{
         {ShaderStage::Compute, reinterpret_cast<std::uintptr_t>(Code.data()), Code, 0, {}},
         {32, 0, userData, compute, std::nullopt, std::nullopt, memory},
-        device.Target(),
+        target,
         {0, 0, 0, 128}
     };
     request.useCache = false;
@@ -107,7 +108,7 @@ void Run(AgcDriver::VulkanDevice& device, bool ieee) {
     device.WaitIdle();
 }
 
-void Check(const Expected& expected, const char* mode) {
+void Check(const Expected& expected, const std::string& mode) {
     constexpr const char* Names[Results] = {"v_add_f16", "v_sub_f16", "v_subrev_f16", "v_mul_f16"};
     for (std::uint32_t tid = 0; tid < Threads; ++tid) {
         for (std::uint32_t op = 0; op < Results; ++op) {
@@ -124,14 +125,20 @@ int main() {
         const auto device = OpenVulkanTestDevice();
         if (!device) return VulkanTestSkipped;
         const auto target = device->Target();
-        if (!TargetHasCapability(target, spv::CapabilityFloat16) || !TargetHasCapability(target, spv::CapabilityRoundingModeRTE) || !TargetHasCapability(target, spv::CapabilityDenormPreserve)) {
-            std::puts("f16 scalar arithmetic NaN tests skipped: native f16 arithmetic is unavailable");
-            return VulkanTestSkipped;
+        const bool nativeFloat16 = TargetHasCapability(target, spv::CapabilityFloat16) && TargetHasCapability(target, spv::CapabilityRoundingModeRTE) && TargetHasCapability(target, spv::CapabilityDenormPreserve);
+        auto native = target;
+        native.float32FlushExcludesFloat16Modes = false;
+        auto f32Forms = target;
+        f32Forms.float32FlushToZero = true;
+        f32Forms.float32FlushExcludesFloat16Modes = true;
+        std::vector<std::pair<const ShaderRecompiler::SpirvTarget*, const char*>> paths{{&f32Forms, "through f32"}};
+        if (nativeFloat16) paths.insert(paths.begin(), {&native, "native"});
+        for (const auto& [forms, path] : paths) {
+            Run(*device, *forms, false);
+            Check(IeeeOff, std::string("with IEEE mode off, ") + path);
+            Run(*device, *forms, true);
+            Check(IeeeOn, std::string("with IEEE mode on, ") + path);
         }
-        Run(*device, false);
-        Check(IeeeOff, "with IEEE mode off");
-        Run(*device, true);
-        Check(IeeeOn, "with IEEE mode on");
         std::puts("f16 scalar arithmetic NaN tests passed");
         return 0;
     } catch (const std::exception& error) {

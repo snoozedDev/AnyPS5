@@ -314,7 +314,17 @@ bool TranslationContext::float16Binary(const RdnaInstruction& inst, IrOpcode opc
     const IrF32 rhs = read(sourceAt(inst, reverse ? 0u : 1u));
     IrF32 result(ir.Emit(opcode, IrType::F32, {&lhs.Value(), &rhs.Value()}));
     if (measured && (floatMode->floatMode & 0x80u) == 0u) result = flushTinyF16Value(result, opcode == IrOpcode::FPMul32 ? 0x387ff000u : 0x38800000u);
-    writeF16(inst.destination, result, {&lhs.Value(), &rhs.Value()});
+    const IrU32 lhsBits = readF16Bits(sourceAt(inst, reverse ? 1u : 0u));
+    const IrU32 rhsBits = readF16Bits(sourceAt(inst, reverse ? 0u : 1u));
+    const IrU32 second = opcode == IrOpcode::FPSub32 ? IrU32(ir.BitwiseXor(rhsBits.Value(), ir.Constant(0x8000u))) : rhsBits;
+    const IrU32& first = reverse ? second : lhsBits;
+    const IrU32& last = reverse ? lhsBits : second;
+    const auto isNan = [&](const IrU32& value) { return IrU1(ir.UGreaterThan(ir.BitwiseAnd(value.Value(), ir.Constant(0x7fffu)), ir.Constant(0x7c00u))); };
+    IrU32 word = f16Word(result, {&lhs.Value(), &rhs.Value()});
+    word = IrU32(ir.Select(isNan(word).Value(), ir.Constant(0xfe00u), word.Value()));
+    word = IrU32(ir.Select(isNan(last).Value(), quietNan16(last).Value(), word.Value()));
+    word = IrU32(ir.Select(isNan(first).Value(), quietNan16(first).Value(), word.Value()));
+    write16Bits(inst.destination, clampF16Bits(inst.destination, word));
     return true;
 }
 

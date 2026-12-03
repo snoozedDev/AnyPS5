@@ -276,10 +276,14 @@ void TranslationContext::writeF16Conversion(const RdnaOperand& operand, IrF32 va
     write16Bits(operand, clampF16Bits(operand, flushTinyF16Conversion(value, convertF32ToF16Bits(value, sources))));
 }
 
-void TranslationContext::writeF16(const RdnaOperand& operand, IrF32 value, std::initializer_list<IrValue*> sources, IrValue* invalid) {
+IrU32 TranslationContext::f16Word(IrF32 value, std::initializer_list<IrValue*> sources) {
     const IrF16 half(ir.Emit(IrOpcode::ConvertF16F32, IrType::F16, {&clampF16Overflow(value, sources).Value()}));
     const IrU16 bits(ir.Emit(IrOpcode::BitCastU16F16, IrType::U16, {&half.Value()}));
-    IrU32 word(ir.Emit(IrOpcode::ConvertU32U16, IrType::U32, {&bits.Value()}));
+    return IrU32(ir.Emit(IrOpcode::ConvertU32U16, IrType::U32, {&bits.Value()}));
+}
+
+void TranslationContext::writeF16(const RdnaOperand& operand, IrF32 value, std::initializer_list<IrValue*> sources, IrValue* invalid) {
+    IrU32 word = f16Word(value, sources);
     if (invalid != nullptr && nanFast) {
         noteNan(ir.UGreaterThan(ir.BitwiseAnd(word.Value(), ir.Constant(0x7fffu)), ir.Constant(0x7c00u)), word.Value(), NanCheckLowHalf);
     } else if (invalid != nullptr) {

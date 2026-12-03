@@ -106,6 +106,7 @@ private:
     IrU32 packHalf2x16(IrF32 low, IrF32 high, bool nanPayloadUnused = false);
     void write16Bits(const RdnaOperand& operand, IrU32 value);
     void writeF16(const RdnaOperand& operand, IrF32 value, std::initializer_list<IrValue*> sources, IrValue* invalid = nullptr);
+    IrU32 f16Word(IrF32 value, std::initializer_list<IrValue*> sources);
     bool directedF16Rounding() const;
     std::uint32_t floatRoundMode(std::uint32_t roundShift) const;
     bool keepsDenormalResults(std::uint32_t keepBit) const;
